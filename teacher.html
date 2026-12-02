@@ -380,7 +380,7 @@ function renderRec() {
   $("#recStat").innerHTML = `<div><b>${active.length}/${rows.length}</b>有練習的學生</div><div><b>${rows.reduce((a, r) => a + r.rounds, 0)}</b>練習次數</div><div><b>${totN}</b>練習字數</div><div><b>${totN ? Math.round(totR / totN * 100) + "%" : "—"}</b>平均正確率</div>`;
   const th = (k, t) => `<th data-k="${k}">${t}${sortK === k ? (sortDir > 0 ? " ▲" : " ▼") : ""}</th>`;
   $("#recTbl").innerHTML = `<tr>${th("name", "名字")}<th>班級</th>${th("rounds", "練習次數")}${th("tested", "考過幾個字")}${th("weak", "不熟")}${th("n", "練習字數")}${th("acc", "正確率")}${th("score", "總分")}${th("t", "最後練習")}</tr>` +
-    (rows.length ? rows.map(r => `<tr class="click" data-sid="${esc(r.s.sid)}"><td><b>${esc(r.s.name)}</b></td><td>${esc(r.s.cls || "")}</td><td>${r.rounds || '<span class="hint">還沒練習</span>'}</td><td>${r.tested ? r.tested + " / 1199" : ""}</td><td>${r.weak ? `<span class="acc-lo">${r.weak}</span>` : ""}</td><td>${r.n || ""}</td><td>${r.acc >= 0 ? `<span class="${accCls(r.acc)}">${r.acc}%</span>` : ""}</td><td>${r.score || ""}</td><td>${r.t ? esc(fmtTime(r.t)) : ""}</td></tr>`).join("") : `<tr><td colspan="9" class="hint">還沒有學生，先到「學生帳號」新增</td></tr>`);
+    (rows.length ? rows.map(r => `<tr class="click" data-sid="${esc(r.s.sid)}"><td><b>${esc(r.s.name)}</b></td><td>${esc(r.s.cls || "")}</td><td>${r.rounds || '<span class="hint">還沒練習</span>'}</td><td>${r.tested ? r.tested + " / 1200" : ""}</td><td>${r.weak ? `<span class="acc-lo">${r.weak}</span>` : ""}</td><td>${r.n || ""}</td><td>${r.acc >= 0 ? `<span class="${accCls(r.acc)}">${r.acc}%</span>` : ""}</td><td>${r.score || ""}</td><td>${r.t ? esc(fmtTime(r.t)) : ""}</td></tr>`).join("") : `<tr><td colspan="9" class="hint">還沒有學生，先到「學生帳號」新增</td></tr>`);
 }
 ["recCls", "recDays", "recQ"].forEach(id => $("#" + id).addEventListener("input", renderRec));
 $("#recTbl").onclick = e => {
@@ -393,7 +393,7 @@ $("#recTbl").onclick = e => {
   const BANKW = {}; rs.forEach(r => (r.wrong || []).forEach(w => BANKW[w.k] = w.w));
   const weakList = Object.keys(wp.last).filter(k => !wp.last[k]).sort(cmpKey);
   openModal(`<h2 style="margin:0">${esc(s.name)} <span class="hint">${esc(s.cls || "")}</span></h2>
-    <div class="hint">共練習 ${rs.length} 次｜考過 ${wp.tested} 個字（全部 1199）｜目前不熟 ${weakList.length} 個</div>
+    <div class="hint">共練習 ${rs.length} 次｜考過 ${wp.tested} 個字（全部 1200）｜目前不熟 ${weakList.length} 個</div>
     ${weakList.length ? `<h3 style="margin:14px 0 6px">目前不熟的字（最後一次還是拼錯）</h3><div>${weakList.map(k => `<span class="wchip">${esc(BANKW[k] || k)} <small>${esc(k)}</small></span>`).join("")}</div>` : ""}
     ${top.length ? `<h3 style="margin:14px 0 6px">常拼錯的字</h3><div>${top.map(([w, c]) => `<span class="wchip">${esc(w)} ×${c}</span>`).join("")}</div>` : ""}
     <h3 style="margin:16px 0 6px">每次練習</h3>
