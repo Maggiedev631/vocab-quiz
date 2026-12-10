@@ -7,7 +7,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <style>
 :root{
@@ -298,10 +297,6 @@ tr.flag td{background:#fffbea}
     </div>
     <div class="card">
       <div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">📋 所有考卷紀錄</h2><div id="syncBox"></div></div>
-      <div id="syncForm" style="display:none;margin:10px 0;padding:12px;border:2.5px dashed #e6e0d2;border-radius:14px">
-        <div class="row" style="gap:8px"><input type="email" id="syncEmail" placeholder="老師 Email" autocomplete="username" style="flex:1;min-width:180px"><input type="password" id="syncPw" placeholder="密碼" autocomplete="current-password" style="flex:1;min-width:140px"><button class="btn" id="syncGo">登入</button></div>
-        <div class="hint" id="syncMsg" style="margin-top:6px">登入後，這台電腦／手機出的考卷紀錄會自動同步。沒登入的老師一樣可以用，只是紀錄存在自己的裝置。</div>
-      </div>
       <input type="text" id="recSearch" placeholder="輸入 No.（例如 37）或範圍（例如 T24-T43）">
       <div id="recList" style="margin-top:10px"></div>
       <div class="hint" style="margin-top:6px" id="recNote">紀錄存在這台裝置的瀏覽器。換電腦或手機時，輸入範圍和 No. 一樣看得到同一份答案。</div>
@@ -591,20 +586,19 @@ function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch
 let hist = lsGet("vq_hist", []);   // [{no, range, mode, t}]
 function nextNos(count) { const n = lsGet("vq_counter", 0); lsSet("vq_counter", n + count); syncPush(); return n + 1; }
 function addHist(list) { hist = [...list, ...hist].slice(0, 2000); lsSet("vq_hist", hist); renderRecords(); syncPush(); }
-// ---------- ☁️ 老師帳號同步（只有登入的老師會同步；其他人照樣存在自己的裝置）----------
-let fbAuth = null, fbDb = null, syncUser = null, syncUnsub = null;
+// ---------- ☁️ 全體同步：所有老師共用同一份考卷紀錄與 No. 編號 ----------
+let fbDb = null, syncOn = false;
 try {
   firebase.initializeApp({ apiKey: "AIzaSyAWLvYbyhq4UBdBFLYDvFgqVjTkurIBXiU", authDomain: "amc-spelling-star.firebaseapp.com", projectId: "amc-spelling-star", storageBucket: "amc-spelling-star.firebasestorage.app", messagingSenderId: "93547096256", appId: "1:93547096256:web:adef0633c4326beb30a525" });
-  fbAuth = firebase.auth(); fbDb = firebase.firestore();
+  fbDb = firebase.firestore();
 } catch (e) { console.warn("firebase", e); }
-const syncDoc = () => fbDb.collection("vq_teacher").doc(syncUser.uid);
+const syncDoc = () => fbDb.collection("vq_shared").doc("records");
 function mergeHist(a, b) {
   const m = new Map();
-  [...a, ...b].forEach(x => { const k = `${x.range}|${x.mode}|${x.no}`; if (!m.has(k) || (x.t || 0) > (m.get(k).t || 0)) m.set(k, x); });
-  return [...m.values()].sort((x, y) => (y.t || 0) - (x.t || 0) || y.no - x.no).slice(0, 2000);
+  [...a, ...b].forEach(x => { if (!x || !x.range) return; const k = `${x.range}|${x.mode}|${x.no}`; if (!m.has(k) || (x.t || 0) > (m.get(k).t || 0)) m.set(k, x); });
+  return [...m.values()].sort((x, y) => (y.t || 0) - (x.t || 0) || y.no - x.no).slice(0, 3000);
 }
 function syncMerge(d) {
-  if (!d) return false;
   const before = JSON.stringify(hist), c0 = lsGet("vq_counter", 0);
   hist = mergeHist(hist, d.hist || []); lsSet("vq_hist", hist);
   lsSet("vq_counter", Math.max(c0, d.counter || 0));
@@ -613,7 +607,7 @@ function syncMerge(d) {
 }
 let syncTimer = null;
 function syncPush() {
-  if (!syncUser) return;
+  if (!fbDb) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(async () => {
     try {
@@ -628,39 +622,19 @@ function syncPush() {
   }, 400);
 }
 function renderSync(err) {
-  const box = $("#syncBox"); if (!box) return;
-  if (!fbAuth) { box.innerHTML = ""; return; }
-  if (syncUser) {
-    box.innerHTML = `<span class="hint" style="margin-right:6px">${err ? "⚠️ 同步失敗" : "☁️ 已同步"}｜${esc(syncUser.email)}</span><button class="linkbtn" id="syncOut">登出</button>`;
-    $("#recNote").textContent = err ? `同步失敗：${err.code === "permission-denied" ? "Firebase 規則還沒更新（請到老師端「設定」複製新規則貼上發布）" : (err.message || err)}` : "已登入老師帳號：電腦和手機的考卷紀錄會自動同步。";
-  } else {
-    box.innerHTML = `<button class="btn small ghost" id="syncOpen">☁️ 老師登入同步</button>`;
-    $("#recNote").textContent = "紀錄存在這台裝置的瀏覽器。換電腦或手機時，輸入範圍和 No. 一樣看得到同一份答案。";
-  }
+  const box = $("#syncBox"); if (!box || !fbDb) return;
+  box.innerHTML = `<span class="hint">${err ? "⚠️ 同步失敗" : syncOn ? "☁️ 全體同步中" : "☁️ 連線中…"}</span>`;
+  $("#recNote").textContent = err
+    ? `同步失敗：${err.code === "permission-denied" ? "Firebase 規則還沒更新（請到老師端「設定」複製新規則貼上發布）" : (err.message || err)}`
+    : "所有老師的考卷紀錄都會同步，No. 編號大家共用、不會重複。";
 }
-if (fbAuth) {
-  fbAuth.onAuthStateChanged(u => {
-    syncUser = u; if (syncUnsub) { syncUnsub(); syncUnsub = null; }
-    renderSync();
-    if (!u) return;
-    $("#syncForm").style.display = "none";
-    let first = true;
-    syncUnsub = syncDoc().onSnapshot(snap => {
-      const need = syncMerge(snap.exists ? snap.data() : { hist: [], counter: 0 });
-      if (first && need) syncPush(); first = false; renderSync();
-    }, e => renderSync(e));
-  });
-  document.addEventListener("click", async e => {
-    if (e.target.id === "syncOpen") { const f = $("#syncForm"); f.style.display = f.style.display === "none" ? "" : "none"; $("#syncEmail").value ||= lsGet("vq_tmail", ""); }
-    if (e.target.id === "syncOut") { await fbAuth.signOut(); }
-    if (e.target.id === "syncGo") {
-      const em = $("#syncEmail").value.trim(), pw = $("#syncPw").value;
-      if (!em || !pw) return $("#syncMsg").textContent = "請輸入 Email 和密碼";
-      $("#syncMsg").textContent = "登入中…";
-      try { await fbAuth.signInWithEmailAndPassword(em, pw); lsSet("vq_tmail", em); $("#syncPw").value = ""; toast("☁️ 登入成功，紀錄同步中"); }
-      catch (err) { $("#syncMsg").textContent = /invalid|wrong|not-found|credential/i.test(err.code || "") ? "Email 或密碼不對" : "登入失敗：" + (err.message || err); }
-    }
-  });
+if (fbDb) {
+  let first = true;
+  syncDoc().onSnapshot(snap => {
+    syncOn = true;
+    const need = syncMerge(snap.exists ? snap.data() : { hist: [], counter: 0 });
+    if (first && need) syncPush(); first = false; renderSync();
+  }, e => renderSync(e));
 }
 function renderRecords() {
   const q = $("#recSearch").value.trim().toUpperCase().replace(/^NO\.?\s*/, "");

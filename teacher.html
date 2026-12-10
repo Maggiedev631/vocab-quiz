@@ -510,8 +510,9 @@ service cloud.firestore {
       allow create: if request.resource.data.sid is string && pwOk(request.resource.data.sid);
     }
 
-    // 老師自己的考卷紀錄（電腦／手機同步）
-    match /vq_teacher/{uid}  { allow read, write: if isTeacher() && request.auth.uid == uid; }
+    // 單字小考：全體老師共用的考卷紀錄（不用登入）
+    match /vq_shared/{doc}   { allow read: if true;
+                               allow write: if doc == "records" && request.resource.data.keys().hasOnly(["hist","counter","t"]) && request.resource.data.hist.size() <= 3000; }
 
     // ===== 國一英文練功房 =====
     match /g7_students/{sid} { allow read: if true; allow write: if isTeacher(); }
