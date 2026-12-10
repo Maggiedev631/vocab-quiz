@@ -510,9 +510,12 @@ service cloud.firestore {
       allow create: if request.resource.data.sid is string && pwOk(request.resource.data.sid);
     }
 
-    // 單字小考：全體老師共用的考卷紀錄（不用登入）
-    match /vq_shared/{doc}   { allow read: if true;
-                               allow write: if doc == "records" && request.resource.data.keys().hasOnly(["hist","counter","t"]) && request.resource.data.hist.size() <= 3000; }
+    // 單字小考：No. 計數全體共用；考卷紀錄大家都能新增，只有老師（管理者）看得到
+    match /vq_shared/{doc}   { allow read: if doc == "counter" || isTeacher();
+                               allow write: if doc == "counter" && request.resource.data.keys().hasOnly(["counter","t"]) && request.resource.data.counter is int; }
+    match /vq_qlog/{id}      { allow create: if request.resource.data.keys().hasOnly(["no","range","mode","t","by"]) && request.resource.data.range is string && request.resource.data.range.size() < 40 && request.resource.data.by is string && request.resource.data.by.size() <= 30;
+                               allow read, delete: if isTeacher(); }
+    match /vq_teacher/{uid}  { allow read, write: if isTeacher() && request.auth.uid == uid; }
 
     // ===== 國一英文練功房 =====
     match /g7_students/{sid} { allow read: if true; allow write: if isTeacher(); }

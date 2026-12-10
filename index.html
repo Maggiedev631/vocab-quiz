@@ -7,6 +7,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <style>
 :root{
@@ -298,6 +299,11 @@ tr.flag td{background:#fffbea}
     <div class="card">
       <div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">📋 所有考卷紀錄</h2><div id="syncBox"></div></div>
       <input type="text" id="recSearch" placeholder="輸入 No.（例如 37）或範圍（例如 T24-T43）">
+      <div class="row" style="gap:8px;margin-top:8px;align-items:center"><span class="hint">出題老師：</span><input type="text" id="recBy" placeholder="你的名字（例如 Maggie）" style="flex:1;min-width:140px;max-width:240px"></div>
+      <div id="adminForm" style="display:none;margin:10px 0;padding:12px;border:2.5px dashed #e6e0d2;border-radius:14px">
+        <div class="row" style="gap:8px"><input type="email" id="adEmail" placeholder="管理者 Email" autocomplete="username" style="flex:1;min-width:180px"><input type="password" id="adPw" placeholder="密碼" autocomplete="current-password" style="flex:1;min-width:140px"><button class="btn" id="adGo">登入</button></div>
+        <div class="hint" id="adMsg" style="margin-top:6px">只有管理者登入後才看得到所有老師的考卷紀錄。</div>
+      </div>
       <div id="recList" style="margin-top:10px"></div>
       <div class="hint" style="margin-top:6px" id="recNote">紀錄存在這台裝置的瀏覽器。換電腦或手機時，輸入範圍和 No. 一樣看得到同一份答案。</div>
     </div>
@@ -585,69 +591,92 @@ function lsGet(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.
 function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 let hist = lsGet("vq_hist", []);   // [{no, range, mode, t}]
 function nextNos(count) { const n = lsGet("vq_counter", 0); lsSet("vq_counter", n + count); syncPush(); return n + 1; }
-function addHist(list) { hist = [...list, ...hist].slice(0, 2000); lsSet("vq_hist", hist); renderRecords(); syncPush(); }
-// ---------- ☁️ 全體同步：所有老師共用同一份考卷紀錄與 No. 編號 ----------
-let fbDb = null, syncOn = false;
+function addHist(list) { hist = [...list, ...hist].slice(0, 2000); lsSet("vq_hist", hist); renderRecords(); uploadRecs(list); }
+// ---------- ☁️ 同步：No. 全體共用；所有老師的紀錄上傳，只有管理者看得到全部 ----------
+let fbDb = null, fbAuth = null, admin = null, adminUnsub = [], allRecs = [], syncErr = null;
 try {
   firebase.initializeApp({ apiKey: "AIzaSyAWLvYbyhq4UBdBFLYDvFgqVjTkurIBXiU", authDomain: "amc-spelling-star.firebaseapp.com", projectId: "amc-spelling-star", storageBucket: "amc-spelling-star.firebasestorage.app", messagingSenderId: "93547096256", appId: "1:93547096256:web:adef0633c4326beb30a525" });
-  fbDb = firebase.firestore();
+  fbDb = firebase.firestore(); fbAuth = firebase.auth();
 } catch (e) { console.warn("firebase", e); }
-const syncDoc = () => fbDb.collection("vq_shared").doc("records");
+const cntDoc = () => fbDb.collection("vq_shared").doc("counter");
+$("#recBy").value = lsGet("vq_by", "");
+$("#recBy").onchange = () => lsSet("vq_by", $("#recBy").value.trim());
 function mergeHist(a, b) {
   const m = new Map();
-  [...a, ...b].forEach(x => { if (!x || !x.range) return; const k = `${x.range}|${x.mode}|${x.no}`; if (!m.has(k) || (x.t || 0) > (m.get(k).t || 0)) m.set(k, x); });
-  return [...m.values()].sort((x, y) => (y.t || 0) - (x.t || 0) || y.no - x.no).slice(0, 3000);
+  [...a, ...b].forEach(x => { if (!x || !x.range) return; const k = `${x.range}|${x.mode}|${x.no}`; const o = m.get(k); if (!o || (!o.by && x.by)) m.set(k, Object.assign({}, o, x)); });
+  return [...m.values()].sort((x, y) => (y.t || 0) - (x.t || 0) || y.no - x.no);
 }
-function syncMerge(d) {
-  const before = JSON.stringify(hist), c0 = lsGet("vq_counter", 0);
-  hist = mergeHist(hist, d.hist || []); lsSet("vq_hist", hist);
-  lsSet("vq_counter", Math.max(c0, d.counter || 0));
-  if (JSON.stringify(hist) !== before) renderRecords();
-  return JSON.stringify(hist) !== JSON.stringify(d.hist || []) || lsGet("vq_counter", 0) !== (d.counter || 0);
-}
-let syncTimer = null;
-function syncPush() {
+let cntTimer = null;
+function syncPush() { // 共用 No. 計數
   if (!fbDb) return;
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(async () => {
+  clearTimeout(cntTimer);
+  cntTimer = setTimeout(async () => {
     try {
       await fbDb.runTransaction(async tx => {
-        const ref = syncDoc(), snap = await tx.get(ref), d = snap.exists ? snap.data() : {};
-        hist = mergeHist(hist, d.hist || []); lsSet("vq_hist", hist);
-        const counter = Math.max(lsGet("vq_counter", 0), d.counter || 0); lsSet("vq_counter", counter);
-        tx.set(ref, { hist, counter, t: Date.now() });
+        const snap = await tx.get(cntDoc()), c = Math.max(lsGet("vq_counter", 0), snap.exists ? snap.data().counter || 0 : 0);
+        lsSet("vq_counter", c); tx.set(cntDoc(), { counter: c, t: Date.now() });
       });
-      renderSync();
-    } catch (e) { renderSync(e); }
-  }, 400);
+      syncErr = null;
+    } catch (e) { syncErr = e; }
+    renderSync();
+  }, 300);
 }
-function renderSync(err) {
+function uploadRecs(list) {
+  if (!fbDb) return;
+  const by = (lsGet("vq_by", "") || "").slice(0, 30), batch = fbDb.batch();
+  list.forEach(x => batch.set(fbDb.collection("vq_qlog").doc(), { no: x.no, range: String(x.range).slice(0, 39), mode: x.mode, t: x.t || Date.now(), by }));
+  batch.commit().then(() => { syncErr = null; renderSync(); }).catch(e => { syncErr = e; renderSync(); });
+}
+function viewHist() { return admin ? mergeHist(hist, allRecs) : hist; }
+function renderSync() {
   const box = $("#syncBox"); if (!box || !fbDb) return;
-  box.innerHTML = `<span class="hint">${err ? "⚠️ 同步失敗" : syncOn ? "☁️ 全體同步中" : "☁️ 連線中…"}</span>`;
-  $("#recNote").textContent = err
-    ? `同步失敗：${err.code === "permission-denied" ? "Firebase 規則還沒更新（請到老師端「設定」複製新規則貼上發布）" : (err.message || err)}`
-    : "所有老師的考卷紀錄都會同步，No. 編號大家共用、不會重複。";
+  box.innerHTML = (syncErr ? `<span class="hint" style="margin-right:6px">⚠️ 同步失敗</span>` : "") +
+    (admin ? `<span class="hint" style="margin-right:6px">👑 管理者｜全部紀錄</span><button class="linkbtn" id="adOut">登出</button>` : `<button class="linkbtn" id="adOpen">🔒 管理者</button>`);
+  $("#recNote").textContent = syncErr
+    ? `同步失敗：${syncErr.code === "permission-denied" ? "Firebase 規則還沒更新（請到老師端「設定」複製新規則貼上發布）" : (syncErr.message || syncErr)}`
+    : admin ? "你看到的是所有老師的考卷紀錄（按鈕上有出題老師名字）。" : "這裡只顯示這台裝置出的考卷。No. 編號全體共用、不會重複。";
 }
 if (fbDb) {
-  let first = true;
-  syncDoc().onSnapshot(snap => {
-    syncOn = true;
-    const need = syncMerge(snap.exists ? snap.data() : { hist: [], counter: 0 });
-    if (first && need) syncPush(); first = false; renderSync();
-  }, e => renderSync(e));
+  cntDoc().onSnapshot(snap => { const c = snap.exists ? snap.data().counter || 0 : 0; if (c > lsGet("vq_counter", 0)) lsSet("vq_counter", c); else if (c < lsGet("vq_counter", 0)) syncPush(); renderSync(); }, e => { syncErr = e; renderSync(); });
+  // 第一次：把這台裝置以前的紀錄也上傳
+  if (!lsGet("vq_up1", 0) && hist.length) { const old = hist.slice(0, 450); uploadRecs(old); lsSet("vq_up1", 1); }
+  fbAuth.onAuthStateChanged(async u => {
+    adminUnsub.forEach(f => f()); adminUnsub = []; allRecs = [];
+    admin = u; renderSync(); renderRecords();
+    if (!u) return;
+    $("#adminForm").style.display = "none";
+    const extra = [];
+    for (const ref of [fbDb.collection("vq_shared").doc("records"), fbDb.collection("vq_teacher").doc(u.uid)]) {
+      try { const d = await ref.get(); if (d.exists) extra.push(...(d.data().hist || [])); } catch {}
+    }
+    adminUnsub.push(fbDb.collection("vq_qlog").orderBy("t", "desc").limit(5000).onSnapshot(qs => {
+      allRecs = mergeHist(extra, qs.docs.map(d => d.data())); renderRecords();
+    }, e => { syncErr = e; renderSync(); }));
+  });
+  document.addEventListener("click", async e => {
+    if (e.target.id === "adOpen") { const f = $("#adminForm"); f.style.display = f.style.display === "none" ? "" : "none"; $("#adEmail").value ||= lsGet("vq_tmail", ""); }
+    if (e.target.id === "adOut") await fbAuth.signOut();
+    if (e.target.id === "adGo") {
+      const em = $("#adEmail").value.trim(), pw = $("#adPw").value;
+      if (!em || !pw) return $("#adMsg").textContent = "請輸入 Email 和密碼";
+      $("#adMsg").textContent = "登入中…";
+      try { await fbAuth.signInWithEmailAndPassword(em, pw); lsSet("vq_tmail", em); $("#adPw").value = ""; toast("👑 已登入，顯示所有老師的紀錄"); }
+      catch (err) { $("#adMsg").textContent = /invalid|wrong|not-found|credential/i.test(err.code || "") ? "Email 或密碼不對" : "登入失敗：" + (err.message || err); }
+    }
+  });
 }
 function renderRecords() {
   const q = $("#recSearch").value.trim().toUpperCase().replace(/^NO\.?\s*/, "");
-  let list = hist;
+  const H = viewHist(); let list = H;
   if (q) list = list.filter(x => String(x.no) === q || x.range.toUpperCase() === normRange(q).toUpperCase() || x.range.toUpperCase().includes(q));
-  if (!list.length) { $("#recList").innerHTML = `<div class="hint">${hist.length ? "找不到" : "還沒有產生過考卷，按「🔀 亂序」或「🖨 下載考卷」就會記錄在這裡"}</div>`; return; }
+  if (!list.length) { $("#recList").innerHTML = `<div class="hint">${H.length ? "找不到" : "還沒有產生過考卷，按「🔀 亂序」或「🖨 下載考卷」就會記錄在這裡"}</div>`; return; }
   const byR = {}, order = [];
   list.forEach(x => { if (!byR[x.range]) { byR[x.range] = []; order.push(x.range); } byR[x.range].push(x); });
   $("#recList").innerHTML = order.slice(0, 60).map(r => {
     const ps = byR[r].slice().sort((a, b) => b.no - a.no);
     return `<div style="border:2.5px solid #e6e0d2;border-radius:16px;padding:12px;margin-bottom:10px">
       <div class="row" style="justify-content:space-between"><b style="font-size:18px">${esc(r)}</b><span class="hint">${ps.length} 份｜最近 ${esc(fmtTime(ps[0].t))}</span></div>
-      <div class="row" style="margin-top:8px;gap:6px">${ps.map(x => `<button class="btn small ghost" data-range="${esc(r)}" data-no="${x.no}" data-mode="${esc(x.mode)}" title="${esc(MODE_NAME[x.mode] || "")}｜${esc(fmtTime(x.t))}">No.${x.no}</button>`).join("")}</div>
+      <div class="row" style="margin-top:8px;gap:6px">${ps.map(x => `<button class="btn small ghost" data-range="${esc(r)}" data-no="${x.no}" data-mode="${esc(x.mode)}" title="${esc(MODE_NAME[x.mode] || "")}｜${esc(fmtTime(x.t))}${x.by ? "｜" + esc(x.by) : ""}">No.${x.no}${admin && x.by ? `<span style="font-size:12px;opacity:.7"> · ${esc(x.by)}</span>` : ""}</button>`).join("")}</div>
     </div>`;
   }).join("");
 }
@@ -1349,7 +1378,8 @@ const I18N_PAIRS = [
   ["空白卷（學生寫英文和中文）", "Blank (write English & Chinese)"], ["看中文，寫英文", "Chinese → write English"], ["看英文，寫中文", "English → write Chinese"],
   ["混合（隨機出中文或英文）", "Mixed (random)"], ["每張 A4 印幾份", "Copies per A4 page"], ["多份（20 題 2 份／10 題 3 份）", "Multiple (20 words: 2, 10 words: 3)"], ["1 份", "1"],
   ["日期（會印在考卷上）", "Date (printed on the quiz)"], ["例如 11/20", "e.g. 11/20"],
-  ["📋 所有考卷紀錄", "📋 All quiz records"], ["輸入 No.（例如 37）或範圍（例如 T24-T43）", "Enter a No. (e.g. 37) or a range (e.g. T24-T43)"],
+  ["📋 所有考卷紀錄", "📋 All quiz records"], ["出題老師：", "Teacher:"], ["你的名字（例如 Maggie）", "Your name (e.g. Maggie)"], ["🔒 管理者", "🔒 Admin"], ["登入", "Log in"], ["登出", "Log out"], ["密碼", "Password"],
+  ["這裡只顯示這台裝置出的考卷。No. 編號全體共用、不會重複。", "Only quizzes made on this device are shown here. No. numbers are shared, so they never repeat."], ["輸入 No.（例如 37）或範圍（例如 T24-T43）", "Enter a No. (e.g. 37) or a range (e.g. T24-T43)"],
   ["紀錄存在這台裝置的瀏覽器。換電腦或手機時，輸入範圍和 No. 一樣看得到同一份答案。", "Records are saved in this browser. On another device, enter the range and No. to see the same answers."],
   ["☁️ 老師登入同步", "☁️ Teacher sync login"], ["登入", "Log in"], ["登出", "Log out"], ["老師 Email", "Teacher email"], ["密碼", "Password"],
   ["登入後，這台電腦／手機出的考卷紀錄會自動同步。沒登入的老師一樣可以用，只是紀錄存在自己的裝置。", "After logging in, quiz records sync across your computer and phone. Without login, records stay on this device."],
