@@ -404,6 +404,7 @@ tr.flag td{background:#fffbea}
 <div id="dict">
   <div class="dt-top">
     <h2 id="dtTitle">🎧 聽寫</h2>
+    <label class="switch"><input type="checkbox" id="dtNum" checked> 先唸 Number 幾</label>
     <label class="switch"><input type="checkbox" id="dtSent"> 加唸例句</label>
     <label class="switch"><input type="checkbox" id="dtShow"> 顯示答案</label>
     <span>每題間隔</span><select id="dtGap" style="width:auto;padding:6px 10px"><option value="5">5 秒</option><option value="8" selected>8 秒</option><option value="12">12 秒</option><option value="15">15 秒</option></select>
@@ -724,7 +725,7 @@ function showRange(no) {
 }
 $("#paperView").addEventListener("click", e => {
   const sy = e.target.closest(".say");
-  if (sy) { e.stopPropagation(); spUnlock(); sy.classList.add("talk"); dtSay(sy.dataset.say).then(() => sy.classList.remove("talk")); return; }
+  if (sy) { e.stopPropagation(); spUnlock(); sy.classList.add("talk"); dtSay(sy.dataset.say, false, +sy.textContent.trim()).then(() => sy.classList.remove("talk")); return; }
   const tr = e.target.closest("tr.wr"); if (!tr) return;
   const k = tr.dataset.sk; openSent.has(k) ? openSent.delete(k) : openSent.add(k); renderPaper();
 });
@@ -775,9 +776,10 @@ $("#mkDownload").onclick = async () => {
 
 // ---------- 🎧 聽寫唸題：老師按題號，電腦唸單字 ----------
 const DT = { i: -1, done: new Set(), auto: false, tok: 0 };
-function dtSay(k, withSent) {
+function dtSay(k, withSent, num) {
   if (!bank[k]) return Promise.resolve();
   const parts = [{ w: k }, { pause: 1200 }, { w: k }];
+  if (num && (!$("#dtNum") || $("#dtNum").checked)) parts.unshift({ t: `Number ${num}.` }, { pause: 700 });
   const s = sents[k];
   if (withSent && s) parts.push({ pause: 900 }, { t: s[0] }, { pause: 900 }, { w: k });
   return speak(parts);
@@ -795,7 +797,7 @@ function dtRender() {
 function dtPlay(i) {
   const p = curPaper; if (!p || !p.items[i]) return Promise.resolve();
   DT.i = i; DT.done.add(i); dtRender();
-  return dtSay(p.items[i].key, $("#dtSent").checked);
+  return dtSay(p.items[i].key, $("#dtSent").checked, i + 1);
 }
 function dtStop() { DT.auto = false; DT.tok++; if ("speechSynthesis" in window) speechSynthesis.cancel(); try { AUD.pause(); } catch {} dtRender(); }
 async function dtAutoRun() {
@@ -821,6 +823,7 @@ $("#dtGrid").onclick = e => { const b = e.target.closest("button"); if (!b) retu
 $("#dtAgain").onclick = () => { spUnlock(); if (DT.i >= 0) { if (DT.auto) dtStop(); dtPlay(DT.i); } };
 $("#dtAuto").onclick = () => { spUnlock(); if (DT.auto) return dtStop(); DT.auto = true; dtAutoRun(); };
 $("#dtShow").onchange = dtRender;
+$("#dtNum").checked = lsGet("vq_dtNum", true); $("#dtNum").onchange = () => lsSet("vq_dtNum", $("#dtNum").checked);
 $("#dtClose").onclick = () => { dtStop(); $("#dict").classList.remove("on"); };
 document.addEventListener("keydown", e => {
   if (!$("#dict").classList.contains("on")) return;
@@ -1373,7 +1376,7 @@ renderPaper(); renderRecords();
 // 只翻介面文字；單字的中文意思、例句、考卷內容不翻
 const I18N_PAIRS = [
   ["📝 出考卷", "📝 Make Quiz"], ["🐝 拼字練習", "🐝 Spelling"], ["📚 題庫", "📚 Word Bank"],
-  ["單字小考 ✏️", "1200 Words ✏️"], ["份", "copies"], ["🎧 聽寫唸題", "🎧 Dictation"], ["加唸例句", "Read sentence"], ["顯示答案", "Show answer"], ["每題間隔", "Gap"], ["▶ 自動唸", "▶ Auto read"], ["⏸ 暫停", "⏸ Pause"], ["🔁 再唸一次", "🔁 Again"], ["✕ 關閉", "✕ Close"], ["點下面的題號，電腦就會唸出單字（唸 2 次）", "Tap a number and the word will be read twice"], ["📄 空白卷 10 題（一頁 3 份）", "📄 Blank 10 words (3 per page)"], ["📄 空白卷 20 題（一頁 2 份）", "📄 Blank 20 words (2 per page)"], ["輸入考試範圍，例如 T24-T43", "Enter a range, e.g. T24-T43"],
+  ["單字小考 ✏️", "1200 Words ✏️"], ["份", "copies"], ["🎧 聽寫唸題", "🎧 Dictation"], ["加唸例句", "Read sentence"], ["先唸 Number 幾", "Say \"Number …\" first"], ["顯示答案", "Show answer"], ["每題間隔", "Gap"], ["▶ 自動唸", "▶ Auto read"], ["⏸ 暫停", "⏸ Pause"], ["🔁 再唸一次", "🔁 Again"], ["✕ 關閉", "✕ Close"], ["點下面的題號，電腦就會唸出單字（唸 2 次）", "Tap a number and the word will be read twice"], ["📄 空白卷 10 題（一頁 3 份）", "📄 Blank 10 words (3 per page)"], ["📄 空白卷 20 題（一頁 2 份）", "📄 Blank 20 words (2 per page)"], ["輸入考試範圍，例如 T24-T43", "Enter a range, e.g. T24-T43"],
   ["🔀 亂序", "🔀 Shuffle"], ["🖨 下載考卷", "🖨 Download"], ["含老師答案版", "Include answer key"],
   ["印很多份時，每一份的順序都不一樣，右上角 No. 也不同。勾「含老師答案版」會在 PDF 最後附上每個 No. 的紅字答案頁。", "When printing many copies, each copy has a different order and its own No. With \"Include answer key\", answer pages for each No. are added at the end of the PDF."],
   ["看答案", "Show"], ["幾號", "No."], ["回到原始順序", "Original order"], ["👆 點單字看例句", "👆 Tap a word for its sentence"],
