@@ -212,6 +212,8 @@ tr.flag td{background:#fffbea}
 .paper th,.paper td{border:1px solid #111;padding:6px 10px;font-size:16px;height:44px}
 .paper th{height:auto;font-weight:900;color:#111;font-size:14px}
 .paper td.n{width:46px;font-weight:900;color:#111;font-size:15px}
+.pickbox{display:inline-flex;align-items:center;gap:8px;font-weight:700;border:2.5px solid #26305a;border-radius:14px;padding:6px 10px;background:#fff8e1}
+.pickbox select{width:auto;padding:6px 10px;font-size:16px;font-weight:700}
 .paper td.n .say{display:inline-block;cursor:pointer;border-radius:8px;padding:2px 4px;white-space:nowrap}
 .paper td.n .say:hover,.paper td.n .say.talk{background:#ffd84d}
 .paper td.n .say::after{content:" 🔊";font-size:11px}
@@ -264,6 +266,7 @@ tr.flag td{background:#fffbea}
   <section id="tab-make" class="on">
     <div class="card">
       <div class="toolbar" style="margin-top:0">
+        <label class="pickbox">🎲 題數<select id="mkPick"><option value="0">全部</option><option value="10">隨機抽 10 題</option><option value="15">隨機抽 15 題</option><option value="20">隨機抽 20 題</option><option value="25">隨機抽 25 題</option><option value="30">隨機抽 30 題</option></select></label>
         <button class="btn big orange" id="mkShuffle">🔀 亂序</button>
         <button class="btn big" id="mkDict">🎧 聽寫唸題</button>
         <button class="btn big" id="mkDownload">🖨 下載考卷</button>
@@ -435,7 +438,18 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
 });
 
 function parseRange(r) {
-  const m = String(r || "").replace(/\s/g, "").toUpperCase().match(/^([A-Z]{0,2})(\d+)[-~～—–到至]([A-Z]{0,2})(\d+)$/);
+  let t = String(r || "").replace(/\s/g, "").toUpperCase(), pick = 0;
+  const pm = t.match(/^(.*?)(?:隨機)?(?:抽|X|×|\*)(\d+)(?:題|個)?$/);
+  if (pm) { t = pm[1]; pick = +pm[2]; }
+  const p = parseRange0(t); if (!p) return null;
+  const total = p.cross ? 0 : p.len;
+  if (pick > 0 && (!total || pick < total)) { p.pick = pick; p.text += ` 抽${pick}`; }
+  return p;
+}
+function parseRange0(t) {
+  const lm = t.match(/^([A-Z])(?:全部)?$/);
+  if (lm) { const n = Object.keys(bank).filter(k => splitKey(k)[0] === lm[1]).length; if (!n) return null; t = `${lm[1]}1-${lm[1]}${n}`; }
+  const m = t.match(/^([A-Z]{0,2})(\d+)[-~～—–到至]([A-Z]{0,2})(\d+)$/);
   if (!m) return null;
   let L1 = m[1] || m[3] || "", L2 = m[3] || L1;
   let a = +m[2], b = +m[4];
@@ -583,10 +597,16 @@ function makePaper(range, mode, no) {
   const p = parseRange(range); if (!p) return null;
   const sp = rangeSpan(p);
   const words = sp.keys.map(k => ({ key: k, en: bank[k].en, zh: bank[k].zh }));
+  if (!no && p.pick) { // 沒有 No. 時：固定抽一組，照編號排
+    const r0 = rng(hashStr(`${p.text}|pick`)), b = words.slice();
+    for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(r0() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; }
+    words.splice(0, words.length, ...b.slice(0, p.pick).sort((x, y) => cmpKey(x.key, y.key)));
+  }
   if (!no) return { code: "", range: p.text, mode, items: words.map(w => ({ ...w, show: mode === "mix" ? "zh" : mode })), missing: sp.missing };
   const r = rng(hashStr(`${p.text}|${mode}|${no}`));
   const a = words.slice();
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  if (p.pick) a.splice(p.pick);
   return { code: String(no), range: p.text, mode, items: a.map(w => ({ ...w, show: mode === "mix" ? (r() < .5 ? "zh" : "en") : mode })), missing: sp.missing };
 }
 
@@ -715,6 +735,7 @@ function renderPaper() {
 }
 function showRange(no) {
   const raw = $("#mkRange").value.trim();
+  syncPickSel();
   const p = parseRange(raw);
   if (!p) { curPaper = null; mkMsg(raw ? `<div class="err">範圍格式請寫成像 T24-T43</div>` : ""); renderPaper(); return; }
   const pp = makePaper(p.text, curMode(), no);
@@ -737,6 +758,15 @@ $("#mkSentBtn").onclick = () => {
 };
 $("#mkShowAns").onchange = renderPaper;
 $("#mkOrig").onclick = () => showRange(0);
+function syncPickSel() { const p = parseRange($("#mkRange").value); const v = String(p && p.pick || 0); $("#mkPick").value = [...$("#mkPick").options].some(o => o.value === v) ? v : "0"; }
+$("#mkPick").onchange = () => {
+  const p = parseRange($("#mkRange").value);
+  if (!p) { $("#mkPick").value = "0"; return toast("請先輸入範圍，例如 A1-A54 或 A"); }
+  const base = p.text.replace(/ 抽\d+$/, ""), n = +$("#mkPick").value;
+  $("#mkRange").value = n ? `${base} 抽${n}` : base;
+  if (n && p.len && n >= p.len) toast(`這個範圍只有 ${p.len} 個字，會全部出`);
+  showRange(0);
+};
 $("#mkMode").onchange = () => showRange(curPaper && curPaper.code ? +curPaper.code : 0);
 $("#mkGo").onclick = () => { const n = parseInt($("#mkNo").value, 10); if (!n) return toast("請輸入 No. 號碼"); if (!parseRange($("#mkRange").value)) return toast("請先輸入範圍"); showRange(n); };
 $("#mkNo").addEventListener("keydown", e => { if (e.key === "Enter") $("#mkGo").click(); });
@@ -1376,7 +1406,7 @@ renderPaper(); renderRecords();
 // 只翻介面文字；單字的中文意思、例句、考卷內容不翻
 const I18N_PAIRS = [
   ["📝 出考卷", "📝 Make Quiz"], ["🐝 拼字練習", "🐝 Spelling"], ["📚 題庫", "📚 Word Bank"],
-  ["單字小考 ✏️", "1200 Words ✏️"], ["份", "copies"], ["🎧 聽寫唸題", "🎧 Dictation"], ["加唸例句", "Read sentence"], ["先唸 Number 幾", "Say \"Number …\" first"], ["顯示答案", "Show answer"], ["每題間隔", "Gap"], ["▶ 自動唸", "▶ Auto read"], ["⏸ 暫停", "⏸ Pause"], ["🔁 再唸一次", "🔁 Again"], ["✕ 關閉", "✕ Close"], ["點下面的題號，電腦就會唸出單字（唸 2 次）", "Tap a number and the word will be read twice"], ["📄 空白卷 10 題（一頁 3 份）", "📄 Blank 10 words (3 per page)"], ["📄 空白卷 20 題（一頁 2 份）", "📄 Blank 20 words (2 per page)"], ["輸入考試範圍，例如 T24-T43", "Enter a range, e.g. T24-T43"],
+  ["單字小考 ✏️", "1200 Words ✏️"], ["份", "copies"], ["🎲 題數", "🎲 Words"], ["全部", "All"], ["隨機抽 10 題", "Random 10"], ["隨機抽 15 題", "Random 15"], ["隨機抽 20 題", "Random 20"], ["隨機抽 25 題", "Random 25"], ["隨機抽 30 題", "Random 30"], ["🎧 聽寫唸題", "🎧 Dictation"], ["加唸例句", "Read sentence"], ["先唸 Number 幾", "Say \"Number …\" first"], ["顯示答案", "Show answer"], ["每題間隔", "Gap"], ["▶ 自動唸", "▶ Auto read"], ["⏸ 暫停", "⏸ Pause"], ["🔁 再唸一次", "🔁 Again"], ["✕ 關閉", "✕ Close"], ["點下面的題號，電腦就會唸出單字（唸 2 次）", "Tap a number and the word will be read twice"], ["📄 空白卷 10 題（一頁 3 份）", "📄 Blank 10 words (3 per page)"], ["📄 空白卷 20 題（一頁 2 份）", "📄 Blank 20 words (2 per page)"], ["輸入考試範圍，例如 T24-T43", "Enter a range, e.g. T24-T43"],
   ["🔀 亂序", "🔀 Shuffle"], ["🖨 下載考卷", "🖨 Download"], ["含老師答案版", "Include answer key"],
   ["印很多份時，每一份的順序都不一樣，右上角 No. 也不同。勾「含老師答案版」會在 PDF 最後附上每個 No. 的紅字答案頁。", "When printing many copies, each copy has a different order and its own No. With \"Include answer key\", answer pages for each No. are added at the end of the PDF."],
   ["看答案", "Show"], ["幾號", "No."], ["回到原始順序", "Original order"], ["👆 點單字看例句", "👆 Tap a word for its sentence"],
